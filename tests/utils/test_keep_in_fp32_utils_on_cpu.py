@@ -27,7 +27,7 @@ import torch.nn as nn
 import transformers
 from packaging.version import Version
 
-from verl.utils import fsdp_utils
+from verl.workers.engine.fsdp.utils import fsdp_utils
 from verl.workers.engine.fsdp.utils.fsdp_utils import (
     _defines_forward,
     _keep_in_fp32_regex,

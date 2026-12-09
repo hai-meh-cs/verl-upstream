@@ -20,7 +20,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from verl.utils import tensordict_utils as tu
+from verl.utils.tensor import tensordict_utils as tu
 
 
 @pytest.fixture(params=["sft_trainer_ray", "sft_trainer"], ids=["ray", "spmd"])
@@ -68,13 +68,17 @@ def trainer_setup(request, monkeypatch):
     trainer.engine = Mock()
     trainer.engine.is_mp_src_rank_with_outputs.return_value = True
     trainer.engine.get_data_parallel_rank.return_value = 0
+    trainer.engine.get_data_parallel_group.return_value = None
 
     batches_read = []
 
     def batches():
         for index in range(trainer.steps_per_epoch):
             batches_read.append(index)
-            yield {"input_ids": torch.ones((1, 1), dtype=torch.long)}
+            yield {
+                "input_ids": torch.ones((1, 1), dtype=torch.long),
+                "loss_mask": torch.ones((1, 1), dtype=torch.bool),
+            }
 
     trainer.train_dataloader = MagicMock()
     trainer.train_dataloader.__iter__.side_effect = batches

@@ -53,7 +53,7 @@ import torch.nn as nn
 from torch.distributed import init_device_mesh
 from transformers import PretrainedConfig, PreTrainedModel
 
-from verl.utils.device import get_device_id, get_device_name, get_torch_device
+from verl.utils.distributed.device import get_device_id, get_device_name, get_torch_device
 from verl.utils.distributed import initialize_global_process_group
 from verl.workers.engine.fsdp.utils.fsdp_utils import (
     MixedPrecisionPolicy,
