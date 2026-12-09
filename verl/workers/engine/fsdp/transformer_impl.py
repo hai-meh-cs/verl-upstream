@@ -15,10 +15,12 @@
 The concrete Engine implementation using PyTorch FullyShardedDataParallel (FSDP)
 """
 
+import inspect
 import logging
 import os
 import warnings
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from typing import Any, Callable, ContextManager, Optional
 
 import torch
@@ -267,7 +269,7 @@ class FSDPEngine(BaseEngine):
 
     def _build_module(self):
         from verl.utils.tensor.model import get_hf_auto_model_class
-        from verl.utils.tensor.torch_dtypes import PrecisionType
+        from verl.utils.tensor.torch_dtypes import PrecisionType, cast_module_params_to_dtype
 
         torch_dtype = self.engine_config.model_dtype
 
@@ -361,12 +363,9 @@ class FSDPEngine(BaseEngine):
                 # them through the low-precision dtype irrecoverably (verl#7092).
                 # FSDP1 is left alone on purpose -- its flat parameters require a
                 # uniform dtype per group, so it cannot represent the result.
-                buffer_dtype = PrecisionType.to_dtype(
-                    (self.engine_config.mixed_precision or {}).get("buffer_dtype", "fp32")
-                )
-                cast_module_to_dtype_keeping_fp32_modules(module, torch_dtype, buffer_dtype=buffer_dtype)
+                cast_module_to_dtype_keeping_fp32_modules(module, torch_dtype)
             else:
-                module.to(torch_dtype)
+                cast_module_params_to_dtype(module, torch_dtype)
 
             if self.model_config.enable_gradient_checkpointing:
                 module.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -1447,11 +1446,60 @@ class FSDPEngineWithLMHead(FSDPEngine):
 
         return model_output
 
+    def _prepare_sft_loss_inputs(self, micro_batch, model_inputs, output_args, loss_function):
+        """Prepare summed causal CE for the explicitly enabled Ergo SFT path."""
+        from verl.workers.utils.losses import sft_loss
+
+        function = loss_function.func if isinstance(loss_function, partial) else loss_function
+        if function is not sft_loss:
+            raise ValueError("use_model_sft_loss requires the stock SFT loss")
+        if self.engine_config.strategy != "fsdp2" or self.ulysses_sequence_parallel_size != 1:
+            raise ValueError("use_model_sft_loss requires FSDP2 with sequence parallel size 1")
+        if (
+            self.module.config.model_type != "ergo"
+            or "skip_logits" not in inspect.signature(self.module.forward).parameters
+        ):
+            raise ValueError("use_model_sft_loss requires Ergo's Transformers skip_logits API")
+        if self.engine_config.batch_invariant or self.engine_config.use_fused_kernels:
+            raise ValueError("use_model_sft_loss is incompatible with batch-invariant or fused kernels")
+        for key in (
+            "use_fused_kernels",
+            "calculate_entropy",
+            "calculate_sum_pi_squared",
+            "distillation_use_topk",
+            "distillation_only",
+            "score_centering",
+            "return_model_output",
+        ):
+            if tu.get_non_tensor_data(micro_batch, key, default=False):
+                raise ValueError(f"use_model_sft_loss cannot provide {key}")
+        if output_args["pad_size"] != 0 or not output_args["temperature_is_one"]:
+            raise ValueError("use_model_sft_loss requires no static padding and temperature 1")
+        if micro_batch["batch_num_tokens"] == 0:
+            raise ValueError("SFT batch contains no supervised tokens")
+        mask = micro_batch["loss_mask"].values()
+        if not torch.all((mask == 0) | (mask == 1)):
+            raise ValueError("use_model_sft_loss requires a binary loss mask")
+        shifted_mask = torch.roll(mask, shifts=-1).bool()
+        shifted_labels = output_args["input_ids_rmpad_rolled"].masked_fill(~shifted_mask, -100)
+        return {
+            **model_inputs,
+            "labels": model_inputs["input_ids"],
+            "shift_labels": shifted_labels.unsqueeze(0),
+            # Request a sum, including differentiable zero for an empty local microbatch.
+            # Normalization below uses the entire DP batch, not this microbatch.
+            "num_items_in_batch": 1,
+            "skip_logits": True,
+        }
+
     def forward_step(self, micro_batch: TensorDict, loss_function, forward_only):
         device_name = get_device_name()
         # actually, we should avoid assigning like this...
         micro_batch = micro_batch.to(get_device_id())
         model_inputs, output_args = self.prepare_model_inputs(micro_batch=micro_batch)
+        use_model_sft_loss = getattr(self.engine_config, "use_model_sft_loss", False)
+        if use_model_sft_loss:
+            model_inputs = self._prepare_sft_loss_inputs(micro_batch, model_inputs, output_args, loss_function)
 
         # Honor mixed_precision.param_dtype resolved during FSDP setup. When dtype is fp32,
         # autocast is a no-op at best and a footgun at worst, so skip it entirely.
@@ -1468,6 +1516,12 @@ class FSDPEngineWithLMHead(FSDPEngine):
                 **model_inputs,
                 use_cache=False,
             )  # prevent model thinks we are generating
+
+            if use_model_sft_loss:
+                if raw_output.logits is not None or raw_output.loss is None or raw_output.loss.ndim != 0:
+                    raise RuntimeError("The model did not return scalar SFT loss without logits")
+                loss = raw_output.loss / micro_batch["batch_num_tokens"] * micro_batch["dp_size"]
+                return loss, {"model_output": {}, "loss": loss.detach().item(), "metrics": {}}
 
             model_output = self.prepare_model_outputs(
                 output=raw_output, output_args=output_args, micro_batch=micro_batch, logits_processor_func=loss_function

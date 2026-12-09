@@ -16,6 +16,7 @@ Adapted from Cruise.
 """
 
 import torch
+from torch.utils._python_dispatch import is_traceable_wrapper_subclass
 
 HALF_LIST = [16, "16", "fp16", "float16", torch.float16]
 FLOAT_LIST = [32, "32", "fp32", "float32", torch.float32]
@@ -78,3 +79,49 @@ class PrecisionType:
             return "bf16"
         else:
             raise RuntimeError(f"unexpected precision: {precision}")
+
+
+def cast_module_params_to_dtype(
+    module: torch.nn.Module, dtype: torch.dtype, *, keep_in_fp32: set[int] | None = None
+) -> None:
+    """Cast the floating-point parameters of ``module`` to ``dtype`` in place.
+
+    ``nn.Module.to(dtype)`` converts registered buffers as well as parameters.
+    Some buffers are constructed in FP32 by the model implementation and lose
+    precision irreversibly when rounded to a lower precision -- most notably
+    ``RotaryEmbedding.inv_freq``, whose values are baked into the positional
+    encodings of every attention layer. Casting the parameters only keeps
+    buffers at their construction precision, so a later
+    ``buffer_dtype=torch.float32`` policy does not merely upcast values that
+    were already rounded.
+
+    Wrapper tensor subclasses (``DTensor``, ``torchao``, ``TwoTensor``, custom
+    ``Parameter`` subclasses) cannot be updated through ``param.data``: that
+    only rebinds the outer handle and leaves the inner tensors untouched, and it
+    can fail outright when the shallow-copy types are incompatible. Those go
+    through ``torch.utils.swap_tensors`` instead, mirroring ``nn.Module._apply``,
+    so ``nn.Parameter`` identity, ``requires_grad``, tied-weight sharing and
+    ``meta`` placement all survive.
+
+    Complex parameters are deliberately left alone: casting them to bf16/fp16
+    silently drops the imaginary part (PyTorch only emits a warning).
+
+    ``keep_in_fp32`` contains parameter identities protected by a model's
+    precision declarations, including tied aliases.
+
+    See https://github.com/verl-project/verl/issues/8154.
+    """
+    with torch.no_grad():
+        for param in module.parameters():
+            target_dtype = torch.float32 if keep_in_fp32 and id(param) in keep_in_fp32 else dtype
+            if not (param.is_floating_point() and param.dtype != target_dtype):
+                continue
+            casted = param.to(target_dtype)
+            if is_traceable_wrapper_subclass(casted) or not torch._has_compatible_shallow_copy_type(param, casted):
+                if not isinstance(casted, torch.nn.Parameter):
+                    casted = torch.nn.Parameter(casted, requires_grad=param.requires_grad)
+                elif casted.requires_grad != param.requires_grad:
+                    casted.requires_grad_(param.requires_grad)
+                torch.utils.swap_tensors(param, casted)
+            else:
+                param.data = casted

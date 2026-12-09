@@ -298,12 +298,27 @@ def test_cast_preserves_values_of_kept_modules():
     assert torch.equal(model.blocks[0].dense.weight.float(), control.to(torch.bfloat16).float())
 
 
-def test_cast_without_keep_lists_matches_plain_to():
+def test_cast_without_keep_lists_preserves_buffers():
     model, reference = Block(), Block()
     reference.load_state_dict(model.state_dict())
     assert cast_module_to_dtype_keeping_fp32_modules(model, torch.bfloat16) == []
-    reference.to(torch.bfloat16)
-    assert _dtypes(model) == _dtypes(reference)
+    for name, parameter in model.named_parameters():
+        expected = dict(reference.named_parameters())[name].to(torch.bfloat16)
+        assert parameter.dtype == torch.bfloat16
+        torch.testing.assert_close(parameter, expected, rtol=0, atol=0)
+    for name, buffer in model.named_buffers():
+        torch.testing.assert_close(buffer, dict(reference.named_buffers())[name], rtol=0, atol=0)
+
+
+def test_keep_declaration_and_rotary_buffer_preservation_compose():
+    model = Model()
+    model.register_buffer("inv_freq", torch.tensor([0.01001, 0.000101]), persistent=False)
+    frequency = model.inv_freq.clone()
+    sensitive = model.blocks[0].sensitive.proj.weight.detach().clone()
+    cast_module_to_dtype_keeping_fp32_modules(model, torch.bfloat16)
+    torch.testing.assert_close(model.inv_freq, frequency, rtol=0, atol=0)
+    torch.testing.assert_close(model.blocks[0].sensitive.proj.weight, sensitive, rtol=0, atol=0)
+    assert model.blocks[0].dense.weight.dtype == torch.bfloat16
 
 
 def _tie(model, layer, target_attr):

@@ -1,7 +1,7 @@
 Add models with the FSDP backend
 ================================
 
-Last updated: 07/29/2026.
+Last updated: 12/09/2026.
 
 The FSDP and FSDP2 engines use Hugging Face model implementations directly.
 If a checkpoint can be loaded by the installed ``transformers`` version, and
@@ -37,6 +37,31 @@ For a model implemented outside the installed ``transformers`` package:
 Do not copy a complete upstream modeling file into ``verl/models`` merely to
 make the checkpoint discoverable. Prefer upstream ``transformers`` support, a
 reviewed remote-code model, or a separately packaged implementation.
+
+Ergo SFT precision and loss-only forward
+---------------------------------------
+
+For Ergo with BF16 parameters, retain its declared FP32 parameters and the
+original rotary buffers. FSDP2's input cast can also round FP32 residual
+activations before the model's own casts. To preserve those activations, set
+``engine.mixed_precision.cast_forward_inputs=false`` along with the desired
+``param_dtype`` and ``reduce_dtype``. This setting defaults to true and does
+not turn off autocast or change the parameter dtype. Buffer preservation
+cannot recover values that were already rounded in a checkpoint.
+
+``engine.use_model_sft_loss=true`` opts into Ergo's experimental loss-only
+forward, which requires the Transformers ``skip_logits`` API. It sums masked
+causal cross-entropy inside the model and normalizes by the supervised-token
+count across the entire data-parallel batch. An empty local microbatch
+contributes zero; a globally empty batch is rejected.
+
+The current path supports the stock SFT loss with FSDP2, sequence parallel
+size 1, binary masks, temperature 1, and no static padding. It rejects custom
+losses, fused or batch-invariant kernels, and requests for token-level outputs
+such as entropy or distillation scores. It is not a PPO loss path. Training
+and validation both use the selected loss path. The default remains the
+ordinary logits path; older Transformers versions without ``skip_logits``
+cannot enable this option.
 
 Training and rollout compatibility
 ----------------------------------

@@ -711,37 +711,24 @@ def _resolve_keep_in_fp32_states(model: nn.Module, regex, params_only: bool = Fa
     return {state_id: names for state_id, names in aliases.items() if state_id in matched}
 
 
-def cast_module_to_dtype_keeping_fp32_modules(
-    model: nn.Module, dtype: torch.dtype, buffer_dtype: Optional[torch.dtype] = None
-) -> list[str]:
-    """``model.to(dtype)`` that honours HF's ``_keep_in_fp32_modules*`` declarations.
+def cast_module_to_dtype_keeping_fp32_modules(model: nn.Module, dtype: torch.dtype) -> list[str]:
+    """Cast parameters while preserving buffers and HF's FP32 declarations.
 
     A blanket ``model.to(bf16)`` after ``from_pretrained`` destroys the fp32
-    copies HF just materialised, and the rounding is not recoverable. This casts
-    every other floating state instead and leaves the declared modules alone.
-
-    When supplied, ``buffer_dtype`` applies to other floating buffers before
-    they can be rounded through the parameter dtype.
+    copies HF just materialised, and the rounding is not recoverable. Buffers
+    keep their construction dtype; declared FP32 buffers are promoted if needed.
 
     Returns:
-        The FQNs kept in fp32, including every alias of a tied weight. When the
-        model declares nothing and ``buffer_dtype`` is omitted, behaviour is
-        identical to ``model.to(dtype)``.
+        The FQNs kept in fp32, including every alias of a tied weight.
     """
-    regex = _keep_in_fp32_regex(get_keep_in_fp32_module_names(model, dtype))
-    if regex is None and buffer_dtype is None:
-        model.to(dtype)
-        return []
+    from verl.utils.tensor.torch_dtypes import cast_module_params_to_dtype
 
+    regex = _keep_in_fp32_regex(get_keep_in_fp32_module_names(model, dtype))
     keep = _resolve_keep_in_fp32_states(model, regex) if regex is not None else {}
-    parameter_ids = {id(parameter) for parameter in model.parameters()}
-    cast_ids = set()
-    for name, state in _named_floating_states(model):
-        if id(state) in cast_ids:
-            continue  # tied alias: the tensor was already handled
-        cast_ids.add(id(state))
-        target_dtype = dtype if id(state) in parameter_ids or buffer_dtype is None else buffer_dtype
-        state.data = state.data.to(torch.float32 if id(state) in keep else target_dtype)
+    cast_module_params_to_dtype(model, dtype, keep_in_fp32=set(keep))
+    for buffer in model.buffers():
+        if id(buffer) in keep and buffer.dtype != torch.float32:
+            buffer.data = buffer.data.to(torch.float32)
 
     kept = sorted(itertools.chain.from_iterable(keep.values()))
     if kept:

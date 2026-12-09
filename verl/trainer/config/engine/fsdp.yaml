@@ -56,6 +56,10 @@ entropy_from_logits_chunk_size: 2048
 # Whether to use torch compile in fsdp.
 use_torch_compile: true
 
+# Experimental Ergo SFT loss-only forward. Requires Transformers' skip_logits API.
+# FSDP2, SP=1, no static padding, no fused kernels; does not return per-token outputs.
+use_model_sft_loss: false
+
 # Whether to use entropy checkpointing in fsdp.
 entropy_checkpointing: false
 
