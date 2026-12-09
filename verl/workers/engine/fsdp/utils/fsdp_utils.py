@@ -724,9 +724,9 @@ def cast_module_to_dtype_keeping_fp32_modules(
     they can be rounded through the parameter dtype.
 
     Returns:
-        The FQNs kept in fp32, including every alias of a tied weight (empty when
-        the model declares nothing, in which case behaviour is identical to
-        ``model.to(dtype)``).
+        The FQNs kept in fp32, including every alias of a tied weight. When the
+        model declares nothing and ``buffer_dtype`` is omitted, behaviour is
+        identical to ``model.to(dtype)``.
     """
     regex = _keep_in_fp32_regex(get_keep_in_fp32_module_names(model, dtype))
     if regex is None and buffer_dtype is None:
