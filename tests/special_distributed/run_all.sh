@@ -30,3 +30,6 @@ torchrun --nproc-per-node=2 --standalone -m pytest -xsv --tb=short \
     tests/special_distributed/test_fused_lm_head_fsdp2.py
 # Uneven-shard CPU offload regression with queued work on the conversion stream.
 PYTHONPATH="$PWD:$PYTHONPATH" torchrun --nproc-per-node=2 --standalone tests/special_distributed/test_fsdp2_model_cpu_offload.py
+# Regression for verl#7092 (FSDP2 must honour HF _keep_in_fp32_modules*). Two
+# ranks are enough to exercise sharded fp32 units and the full-state-dict load.
+torchrun --nproc-per-node=2 --standalone tests/special_distributed/test_fsdp2_keep_in_fp32.py
