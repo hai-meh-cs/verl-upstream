@@ -1323,6 +1323,11 @@ class FSDPEngineWithLMHead(FSDPEngine):
             log_probs = None
             if not distillation_only:
                 log_probs = output.log_probs.squeeze(0)  # (total_nnz,)
+            if calculate_entropy and output.entropy is None:
+                raise NotImplementedError(
+                    "The selected fused backend does not provide entropy; disable calculate_entropy "
+                    "or select an entropy-capable backend."
+                )
             entropy_rmpad = output.entropy.squeeze(0) if calculate_entropy else None  # (total_nnz,)
 
             if use_fused_topk:

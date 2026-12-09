@@ -64,7 +64,7 @@ def linear_cross_entropy(
     bias: typing.Optional[torch.Tensor] = None,
     softcap: typing.Optional[float] = None,
     impl_backend: str = "triton",
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, typing.Optional[torch.Tensor]]:
     """Compute fused linear projection, target log-probabilities, and token-level Shannon entropy.
 
     Fuses ``logits = (hidden @ weight.T + bias)`` with optional tanh softcapping
@@ -109,6 +109,8 @@ def linear_cross_entropy(
             - ``"triton"``: Triton fused kernel on CUDA GPUs and Ascend NPUs.
             - ``"tilelang"``: TileLang fused kernel on CUDA GPUs and Ascend NPUs.
             - ``"liger"``: Liger FLSCE / TP-FLSCE kernel (single-label).
+            - ``"torch_fp32"``: PyTorch 2.14+ chunked FP32 projection and cross-entropy.
+              Single-label, unit-temperature execution without TP, bias, softcap, or entropy.
             Defaults to ``"triton"``.
 
     Returns:
@@ -117,7 +119,8 @@ def linear_cross_entropy(
               ``(..., topk)`` for multi-label queries, token-wise shape when ``reduction="none"``
               with single-label targets, or a scalar ``0D`` tensor when ``reduction`` is ``"sum"``
               or ``"mean"``.
-            - ``entropy``: Token-level Shannon entropy ``-sum(p * log(p))`` for each hidden row.
+            - ``entropy``: Token-level Shannon entropy ``-sum(p * log(p))`` for each hidden row,
+              or ``None`` for ``"torch_fp32"``.
     """
     if not isinstance(impl_backend, str):
         raise TypeError(f"impl_backend must be a string, got {type(impl_backend)}")
@@ -130,6 +133,11 @@ def linear_cross_entropy(
         temperature = 1.0
     if reduction is None:
         reduction = "none"
+
+    if impl_backend == "torch_fp32":
+        from .torch_fp32 import linear_cross_entropy as torch_lce
+
+        return torch_lce(hidden, weight, labels, temperature, reduction, dist_process_group, bias, softcap)
 
     num_tokens = hidden.numel() // hidden.shape[-1]
     if impl_backend == "liger" and labels.numel() != num_tokens:
@@ -182,7 +190,8 @@ def linear_cross_entropy(
         )
 
     raise ValueError(
-        f"Unsupported linear cross entropy backend {impl_backend!r}; choose 'triton', 'liger', or 'tilelang'"
+        f"Unsupported linear cross entropy backend {impl_backend!r}; "
+        "choose 'triton', 'liger', 'tilelang', or 'torch_fp32'"
     )
 
 
