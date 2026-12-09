@@ -711,12 +711,17 @@ def _resolve_keep_in_fp32_states(model: nn.Module, regex, params_only: bool = Fa
     return {state_id: names for state_id, names in aliases.items() if state_id in matched}
 
 
-def cast_module_to_dtype_keeping_fp32_modules(model: nn.Module, dtype: torch.dtype) -> list[str]:
+def cast_module_to_dtype_keeping_fp32_modules(
+    model: nn.Module, dtype: torch.dtype, buffer_dtype: Optional[torch.dtype] = None
+) -> list[str]:
     """``model.to(dtype)`` that honours HF's ``_keep_in_fp32_modules*`` declarations.
 
     A blanket ``model.to(bf16)`` after ``from_pretrained`` destroys the fp32
     copies HF just materialised, and the rounding is not recoverable. This casts
     every other floating state instead and leaves the declared modules alone.
+
+    When supplied, ``buffer_dtype`` applies to other floating buffers before
+    they can be rounded through the parameter dtype.
 
     Returns:
         The FQNs kept in fp32, including every alias of a tied weight (empty when
@@ -724,17 +729,19 @@ def cast_module_to_dtype_keeping_fp32_modules(model: nn.Module, dtype: torch.dty
         ``model.to(dtype)``).
     """
     regex = _keep_in_fp32_regex(get_keep_in_fp32_module_names(model, dtype))
-    if regex is None:
+    if regex is None and buffer_dtype is None:
         model.to(dtype)
         return []
 
-    keep = _resolve_keep_in_fp32_states(model, regex)
+    keep = _resolve_keep_in_fp32_states(model, regex) if regex is not None else {}
+    parameter_ids = {id(parameter) for parameter in model.parameters()}
     cast_ids = set()
     for name, state in _named_floating_states(model):
         if id(state) in cast_ids:
             continue  # tied alias: the tensor was already handled
         cast_ids.add(id(state))
-        state.data = state.data.to(torch.float32 if id(state) in keep else dtype)
+        target_dtype = dtype if id(state) in parameter_ids or buffer_dtype is None else buffer_dtype
+        state.data = state.data.to(torch.float32 if id(state) in keep else target_dtype)
 
     kept = sorted(itertools.chain.from_iterable(keep.values()))
     if kept:

@@ -361,7 +361,10 @@ class FSDPEngine(BaseEngine):
                 # them through the low-precision dtype irrecoverably (verl#7092).
                 # FSDP1 is left alone on purpose -- its flat parameters require a
                 # uniform dtype per group, so it cannot represent the result.
-                cast_module_to_dtype_keeping_fp32_modules(module, torch_dtype)
+                buffer_dtype = PrecisionType.to_dtype(
+                    (self.engine_config.mixed_precision or {}).get("buffer_dtype", "fp32")
+                )
+                cast_module_to_dtype_keeping_fp32_modules(module, torch_dtype, buffer_dtype=buffer_dtype)
             else:
                 module.to(torch_dtype)
 
@@ -486,7 +489,9 @@ class FSDPEngine(BaseEngine):
             # - ref: CPUOffloadPolicy(pin_memory=True)
             assert CPUOffloadPolicy is not None, "PyTorch version >= 2.4 is required for using fully_shard API (FSDP2)"
             mp_policy = MixedPrecisionPolicy(
-                param_dtype=param_dtype, reduce_dtype=reduce_dtype, cast_forward_inputs=True
+                param_dtype=param_dtype,
+                reduce_dtype=reduce_dtype,
+                cast_forward_inputs=(mixed_precision_config or {}).get("cast_forward_inputs", True),
             )
             offload_policy = None
             if self.engine_config.offload_policy or self.engine_config.forward_only:
