@@ -63,10 +63,11 @@ use_fused_kernels: True
 # fused kernel options.
 fused_kernel_options:
 
-  # the implementation backend for fused kernels: auto, triton, liger, or tilelang.
+  # the implementation backend for fused kernels: auto, triton, liger, tilelang, or torch_fp32.
   # auto selects tilelang on NVIDIA GPUs and Ascend 950, and triton on Ascend 910 and other hardware.
   # On CUDA, triton and tilelang support auxiliary multi-label log-prob queries.
   # Megatron supports triton, liger (through use_liger), and tilelang.
+  # torch_fp32 is an opt-in SFT backend requiring PyTorch 2.14+; no entropy or Megatron support.
   impl_backend: auto
 
 # MTP

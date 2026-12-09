@@ -14,6 +14,7 @@
 
 import copy
 from functools import partial
+from types import MethodType
 
 import pytest
 import torch
@@ -80,7 +81,7 @@ def test_missing_torch_api(monkeypatch):
         )
 
 
-def make_engine(module):
+def make_engine(module, autocast_dtype=torch.float32):
     engine = object.__new__(FSDPEngineWithLMHead)
     engine.engine_config = FSDPEngineConfig(strategy="fsdp2")
     engine.ulysses_sequence_parallel_size = 1
@@ -89,7 +90,7 @@ def make_engine(module):
     engine.pad_to_length = False
     engine.pad_to_length_bucket = 1024
     engine.pass_packed_cu_seqlens = False
-    engine._autocast_dtype = torch.float32
+    engine._autocast_dtype = autocast_dtype
     engine.module = module
     return engine
 
@@ -116,7 +117,8 @@ def make_batch(*, fused, empty=False, entropy=False):
 
 @pytest.mark.parametrize("empty", [False, True])
 @pytest.mark.parametrize("forward_only", [False, True])
-def test_packed_engine_loss_and_gradients(monkeypatch, empty, forward_only):
+@pytest.mark.parametrize("autocast_dtype", [torch.float32, torch.bfloat16])
+def test_packed_engine_loss_and_gradients(monkeypatch, empty, forward_only, autocast_dtype):
     monkeypatch.setattr(transformer_impl, "get_device_id", lambda: torch.device("cpu"))
     monkeypatch.setattr(transformer_impl, "get_device_name", lambda: "cpu")
     torch.manual_seed(19)
@@ -131,13 +133,23 @@ def test_packed_engine_loss_and_gradients(monkeypatch, empty, forward_only):
     config._attn_implementation = "sdpa"
     ordinary = Qwen2ForCausalLM(config)
     fused = copy.deepcopy(ordinary)
+
+    # The reference keeps the backbone's autocast policy and explicitly
+    # projects rounded head operands in FP32, as required by this backend.
+    # Qwen2's ordinary BF16 head has a different numerical contract.
+    def reference_head(head, hidden):
+        operand_dtype = autocast_dtype if autocast_dtype != torch.float32 else head.weight.dtype
+        with torch.autocast("cpu", enabled=False):
+            return F.linear(hidden.to(operand_dtype).float(), head.weight.to(operand_dtype).float())
+
+    ordinary.lm_head.forward = MethodType(reference_head, ordinary.lm_head)
     patch_forward_with_backends(fused, use_fused_kernels=True, fused_kernels_backend="torch_fp32")
     context = torch.no_grad() if forward_only else torch.enable_grad()
     with context:
-        expected, _ = make_engine(ordinary).forward_step(
+        expected, _ = make_engine(ordinary, autocast_dtype).forward_step(
             make_batch(fused=False, empty=empty), partial(sft_loss, config=None), forward_only=forward_only
         )
-        actual, output = make_engine(fused).forward_step(
+        actual, output = make_engine(fused, autocast_dtype).forward_step(
             make_batch(fused=True, empty=empty), partial(sft_loss, config=None), forward_only=forward_only
         )
     torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-6)
@@ -148,6 +160,6 @@ def test_packed_engine_loss_and_gradients(monkeypatch, empty, forward_only):
         for (_, observed), (_, reference) in zip(fused.named_parameters(), ordinary.named_parameters(), strict=True):
             torch.testing.assert_close(observed.grad, reference.grad, atol=2e-6, rtol=2e-6)
     with pytest.raises(NotImplementedError, match="does not provide entropy"):
-        make_engine(fused).forward_step(
+        make_engine(fused, autocast_dtype).forward_step(
             make_batch(fused=True, entropy=True), partial(sft_loss, config=None), forward_only=forward_only
         )

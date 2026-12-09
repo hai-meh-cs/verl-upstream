@@ -322,6 +322,9 @@ def patch_fused_forward(
     else:
         impl_backend = resolve_and_validate_fused_backend(impl_backend)
 
+    if impl_backend == "torch_fp32":
+        raise NotImplementedError("The 'torch_fp32' fused backend does not support the Megatron engine.")
+
     config = getattr(model, "config", None)
     output_layer = getattr(model, "output_layer", None) if getattr(model, "post_process", False) else None
     head_spec = None

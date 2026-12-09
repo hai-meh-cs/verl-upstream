@@ -285,12 +285,15 @@ Actor/Rollout/Reference Policy
 
   - ``actor_rollout_ref.model.fused_kernel_options.impl_backend``: The
     implementation backend for fused kernels. Options: ``auto``, ``triton``,
-    ``liger``, or ``tilelang``. Default is ``auto`` (selects ``tilelang`` on
+    ``liger``, ``tilelang``, or ``torch_fp32``. Default is ``auto`` (selects ``tilelang`` on
     NVIDIA GPUs and Ascend 950, and ``triton`` on Ascend 910 and other
     hardware). Select ``liger`` explicitly to use Liger's fused output-head
     kernel. On CUDA, both ``triton`` and ``tilelang`` support
     querying multiple token log probabilities for top-k distillation and score
     centering without materializing logits.
+    ``torch_fp32`` is for SFT only and requires PyTorch 2.14+; it does not
+    support the entropy required by PPO/GRPO or the Megatron engine.
+    See :doc:`../advance/torch_fp32_loss` for its precision policy and limits.
     With Megatron fused kernels enabled, ``impl_backend=tilelang`` selects the
     TileLang tensor-parallel output head; otherwise ``use_liger=False`` keeps
     Verl's Triton head and ``use_liger=True`` calls Liger's public

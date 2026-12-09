@@ -172,6 +172,7 @@ verl is fast with:
    advance/mtp.md
    advance/determinism.md
    advance/fsdp_turbo_backend
+   advance/torch_fp32_loss
 
 .. toctree::
    :maxdepth: 1

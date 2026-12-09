@@ -37,13 +37,15 @@ def linear_cross_entropy(
 
     # The head entry point has already applied its input/weight dtype policy.
     # Disable autocast here so GEMM and dlogits retain FP32, including backward.
+    # Operands and accumulation are both FP32; compact avoids an extra
+    # weight-sized accumulator without lowering the accumulation precision.
     with torch.autocast(device_type=hidden.device.type, enabled=False):
         loss = F.linear_cross_entropy(
             hidden.reshape(-1, hidden.shape[-1]).float(),
             weight.float(),
             labels.reshape(-1).long(),
             reduction=reduction,
-            options=torch.nn.LinearCrossEntropyOptions(acc_policy="accurate", acc_dtype=torch.float32),
+            options=torch.nn.LinearCrossEntropyOptions(acc_policy="compact", acc_dtype=torch.float32),
         )
     log_probs = -loss.reshape(labels.shape) if reduction == "none" else -loss
     return log_probs, None

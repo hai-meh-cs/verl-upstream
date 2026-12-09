@@ -1,5 +1,5 @@
 Chunked FP32 loss prototype
-==========================
+===========================
 
 Last updated: 12/09/2026.
 
@@ -9,10 +9,11 @@ uses PyTorch 2.14+'s chunked linear cross-entropy through the existing
 so stock SFT retains its existing masking and global-token normalization.
 It needs no new Transformers loss API.
 
-This is a precision/memory alternative to the existing Triton, TileLang and
-Liger backends. Head inputs follow the existing fused head dtype policy;
-projection and cross-entropy then run in FP32 with autocast disabled.
-That is not the same numerical contract as every model's ordinary head.
+This backend is for SFT only; PPO/GRPO requires entropy, which it cannot
+provide. It computes FP32 projection and loss on operands rounded by the
+existing fused head dtype policy. Under BF16 autocast, even FP32 head weights
+are rounded to BF16 before the FP32 computation. It therefore does not preserve
+the numerical contract of every model's ordinary head.
 The default backend is unchanged.
 
 This prototype supports CPU/CUDA, one label per token, unit temperature,
@@ -22,6 +23,11 @@ loss function. Globally empty batches follow the existing trainer's
 supervision checks; the backend does not change that policy.
 
 Memory savings and runtime depend on the vocabulary, hidden width and token
-count. FP32 computation can be slower than the other fused backends.
-Only explicitly recorded tests qualify a model, precision policy or
-distributed configuration.
+count. Chunking avoids retaining the full token-by-vocabulary logits, but FP32
+weight copies and gradients can outweigh that saving for short inputs.
+FP32 computation can be slower than the other fused backends.
+
+Validation covers FSDP2 with native SDPA on a tiny Ergo whose ordinary head
+already projects rounded operands in FP32. FSDP1, VeOmni, tied embeddings,
+LoRA and other attention backends have not been qualified. Megatron is
+unsupported. These checks do not establish full-model performance or quality.

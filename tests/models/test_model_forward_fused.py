@@ -35,6 +35,19 @@ def test_mcore_gpt_forward_has_native_output_processor_contract():
     assert {"output_processor", "output_processor_context"}.issubset(parameters)
 
 
+@pytest.mark.parametrize("from_config", [False, True])
+def test_torch_fp32_rejected_before_megatron_forward(from_config):
+    model = _new_uninitialized_model()
+    kwargs = (
+        {"model_config": SimpleNamespace(fused_kernel_options={"impl_backend": "torch_fp32"}, use_liger=False)}
+        if from_config
+        else {"impl_backend": "torch_fp32"}
+    )
+    with pytest.raises(NotImplementedError, match="does not support the Megatron engine"):
+        mff.patch_fused_forward(model, **kwargs)
+    assert not hasattr(model, mff._FUSED_IMPL_BACKEND_ATTR)
+
+
 def test_native_hook_selection_preserves_forward_and_is_idempotent(monkeypatch):
     model = _new_uninitialized_model()
     original_forward = model.forward.__func__
