@@ -287,6 +287,9 @@ class FSDPEngineConfig(EngineConfig):
             formula (fp32 log_softmax + gather), so the actor forward can be compared bitwise with a rollout
             running under VLLM_BATCH_INVARIANT=1. Not compatible with use_fused_kernels.
         mixed_precision (Optional[dict[str, Any]]): Mixed precision configuration for FSDP, default None
+        use_model_sft_loss (bool): Use the model's loss-only forward instead of constructing logits.
+            Experimental Ergo SFT path requiring the Transformers ``skip_logits`` API, FSDP2,
+            SP=1, unpadded microbatches, and the stock SFT loss. Default False.
         dtype (str): Mixed precision training param dtype, default "bfloat16"
         use_no_sync_for_gradient_accumulation (bool): Whether to defer FSDP gradient synchronization until the
             final micro-batch. Disabling this reduces peak memory by synchronizing and resharding gradients after
@@ -318,6 +321,7 @@ class FSDPEngineConfig(EngineConfig):
     model_dtype: str = "fp32"
     use_orig_params: bool = False
     mixed_precision: Optional[dict[str, Any]] = None
+    use_model_sft_loss: bool = False
     ulysses_sequence_parallel_size: int = 1
     entropy_from_logits_with_chunking: bool = False
     entropy_from_logits_chunk_size: int = 2048

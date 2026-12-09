@@ -1,7 +1,7 @@
 Add models with the FSDP backend
 ================================
 
-Last updated: 07/29/2026.
+Last updated: 12/09/2026.
 
 The FSDP and FSDP2 engines use Hugging Face model implementations directly.
 If a checkpoint can be loaded by the installed ``transformers`` version, and
@@ -37,6 +37,29 @@ For a model implemented outside the installed ``transformers`` package:
 Do not copy a complete upstream modeling file into ``verl/models`` merely to
 make the checkpoint discoverable. Prefer upstream ``transformers`` support, a
 reviewed remote-code model, or a separately packaged implementation.
+
+Ergo loss-only SFT (experimental)
+---------------------------------
+
+``engine.use_model_sft_loss=true`` opts into Ergo's experimental loss-only
+forward, which requires the Transformers ``skip_logits`` API. It sums masked
+causal cross-entropy inside the model and normalizes by the supervised-token
+count across the entire data-parallel batch. An empty local microbatch
+contributes zero; a globally empty batch is rejected.
+
+The current path supports the stock SFT loss with FSDP2, sequence parallel
+size 1, binary masks, temperature 1, and no static padding. It rejects custom
+losses, fused or batch-invariant kernels, and requests for token-level outputs
+such as entropy or distillation scores. It is not a PPO loss path. Training
+and validation both use the selected loss path. The default remains the
+ordinary logits path; older Transformers versions without ``skip_logits``
+cannot enable this option.
+
+The tiny-model training validation uses the pending FSDP2 loading and precision
+fixes in verl #7835, #7165 and #9008, plus a separate local configuration
+change to disable forward-input casting.
+The loss-only API depends on Transformers #51930. This integration remains
+experimental until those dependencies are available and qualified together.
 
 Training and rollout compatibility
 ----------------------------------
